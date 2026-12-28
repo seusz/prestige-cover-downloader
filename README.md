@@ -38,7 +38,7 @@ docker compose up -d --build
 
 ### 飞牛 fnOS
 
-1. 从 [Releases](https://github.com/seusz/prestige-cover-downloader/releases) 下载 `prestigecoverdl-1.0.0.fpk`
+1. 从 [Releases](https://github.com/seusz/prestige-cover-downloader/releases) 下载 `prestigecoverdl-1.0.1.fpk`
 2. 飞牛 **应用中心 → 设置 → 手动安装应用**，选择该 `.fpk`
 3. 桌面打开「封面专用下载器」，或访问 `http://<NAS_IP>:7788`
 
@@ -93,4 +93,9 @@ python app/downloader.py --data-dir data --download-dir covers \
 
 ---
 
-**Release 资源**：v1.0.0 的 `.fpk` 包见 [Releases](https://github.com/seusz/prestige-cover-downloader/releases/tag/v1.0.0)。
+**Release 资源**：最新 `.fpk` 包见 [Releases](https://github.com/seusz/prestige-cover-downloader/releases/latest)（当前 v1.0.1）。
+
+## 更新记录
+
+- **v1.0.1** — 修复停止按钮：停止即时生效、被停止的条不再记为失败（记为「未下载」）；下载改滑动窗口派发，大批量任务停止不再排队；重嗅探过程中也可停止
+- **v1.0.0** — 首次发布：内置地址库、厂牌/画幅筛选、高清优先降级、代理、去重、失效重嗅探、自定义目录、Docker 与飞牛部署

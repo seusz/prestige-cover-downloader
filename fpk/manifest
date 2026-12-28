@@ -1,5 +1,5 @@
 appname=prestigecoverdl
-version=1.0.0
+version=1.0.1
 display_name=封面专用下载器
 desc=内置已嗅探封面地址库，支持按厂牌与整幅/竖幅下载、高清优先降级、自定义代理、去重与失效重嗅探
 source=thirdparty
@@ -14,4 +14,4 @@ ctl_stop=true
 desktop_uidir=ui
 desktop_applaunchname=prestigecoverdl.main
 disable_authorization_path=false
-changelog=1.0.0 首次发布：内置 10544 个番号地址库，支持厂牌/画幅筛选、高清优先、代理与失效重嗅探
+changelog=1.0.1 修复停止按钮：停止即时生效且不再记为失败，下载改滑动窗口派发，重嗅探也可中途停止。1.0.0 首次发布：内置 10544 个番号地址库，支持厂牌/画幅筛选、高清优先、代理与失效重嗅探

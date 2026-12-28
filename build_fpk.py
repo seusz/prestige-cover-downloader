@@ -23,8 +23,19 @@ import zlib
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 FPK_SRC = os.path.join(ROOT, "fpk")
-OUT = os.path.join(ROOT, "dist", "prestigecoverdl-1.0.0.fpk")
 WORKSPACE = os.path.dirname(ROOT)
+
+
+def get_version():
+    """从 fpk/manifest 读取版本号，用于输出文件名。"""
+    mf = open(os.path.join(FPK_SRC, "manifest"), encoding="utf-8").read()
+    for l in mf.splitlines():
+        if "=" in l and l.split("=", 1)[0].strip() == "version":
+            return l.split("=", 1)[1].strip()
+    return "1.0.0"
+
+
+OUT = os.path.join(ROOT, "dist", "prestigecoverdl-%s.fpk" % get_version())
 
 FONT = {
     "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
