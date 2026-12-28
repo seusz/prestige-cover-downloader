@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>封面专用下载器</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">CD</span>
+    <div>
+      <h1>封面专用下载器</h1>
+      <p>内置已嗅探地址库 · 高清优先 · 自动去重 · 失效重嗅探</p>
+    </div>
+  </div>
+  <div class="top-stats">
+    <div class="stat"><span id="stat-catalog">-</span><small>内置番号</small></div>
+    <div class="stat"><span id="stat-files">-</span><small>已下载图片</small></div>
+    <div class="stat"><span id="stat-failed">-</span><small>失败记录</small></div>
+    <div class="stat"><span class="badge" id="stat-state">空闲</span><small>任务状态</small></div>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel">
+    <h2>筛选与下载</h2>
+
+    <div class="field-group">
+      <label>画幅选择</label>
+      <div class="segment" id="mode-group">
+        <button data-mode="full">整幅</button>
+        <button data-mode="vertical">竖幅</button>
+        <button data-mode="both" class="active">整幅 + 竖幅</button>
+      </div>
+      <p class="hint">整幅：高清 pb → 标准 pb_e；竖幅：高清 pf → 备用 pf_p</p>
+    </div>
+
+    <div class="field-group">
+      <div class="label-row">
+        <label>厂牌筛选</label>
+        <div class="quick">
+          <button id="mk-all">全选</button>
+          <button id="mk-none">清空</button>
+          <button id="mk-prestige">仅蚊香社</button>
+        </div>
+      </div>
+      <div class="chips" id="maker-chips"></div>
+    </div>
+
+    <div class="field-group">
+      <label>降级策略</label>
+      <label class="check"><input type="checkbox" id="allow_full_std" checked> 整幅高清缺失时下载标准图 (pb_e)</label>
+      <label class="check"><input type="checkbox" id="allow_vertical_std" checked> 竖幅高清缺失时下载备用图 (pf_p)</label>
+      <label class="check"><input type="checkbox" id="strict_hd"> 严格仅高清（不降级，推荐收藏原图时开启）</label>
+    </div>
+
+    <div class="preview-box">
+      <div>
+        <small>按当前筛选待下载</small>
+        <strong id="preview-count">-</strong>
+      </div>
+      <button id="btn-preview" class="ghost">刷新预览</button>
+    </div>
+
+    <div class="actions">
+      <button id="btn-start" class="primary">开始下载</button>
+      <button id="btn-stop" class="danger" disabled>停止</button>
+      <button id="btn-resniff" class="ghost">重新嗅探失效项</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>代理与运行参数</h2>
+    <div class="form-grid">
+      <div class="field span2">
+        <label>代理服务器（HTTP / HTTPS / SOCKS5，留空直连）</label>
+        <input id="proxy" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080">
+      </div>
+      <div class="field"><label>并发数</label><input id="workers" type="number" min="1" max="32"></div>
+      <div class="field"><label>请求速率 (/秒)</label><input id="rate" type="number" min="0.5" max="30" step="0.5"></div>
+      <div class="field"><label>超时 (秒)</label><input id="timeout" type="number" min="5" max="120"></div>
+      <div class="field"><label>失败重试</label><input id="retries" type="number" min="0" max="5"></div>
+      <div class="field span2">
+        <label>图片保存目录（绝对路径，可点右侧浏览选择）</label>
+        <div class="dir-row">
+          <input id="download_dir">
+          <button id="btn-browse" class="ghost">浏览…</button>
+        </div>
+      </div>
+    </div>
+    <div class="actions compact">
+      <button id="btn-save" class="ghost">保存配置</button>
+      <span class="save-tip" id="save-tip"></span>
+    </div>
+
+    <h2 class="mt">下载进度</h2>
+    <div class="progress-wrap">
+      <div class="progress-bar"><div id="progress-fill"></div></div>
+      <div class="progress-meta">
+        <span id="progress-text">空闲</span>
+        <span id="progress-current"></span>
+      </div>
+    </div>
+
+    <h2 class="mt">失效地址 <small id="failed-count"></small>
+      <button id="btn-refresh-failed" class="mini">刷新</button>
+    </h2>
+    <div class="failed-list" id="failed-list"><p class="empty">暂无失败记录</p></div>
+
+    <h2 class="mt">运行日志</h2>
+    <div class="logbox" id="logbox"></div>
+  </section>
+</main>
+
+<div class="modal" id="dir-modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <strong>选择图片保存目录</strong>
+      <button id="btn-close-modal" class="mini">关闭</button>
+    </div>
+    <div class="dir-row">
+      <input id="dir-path" placeholder="输入绝对路径后回车">
+      <button id="btn-dir-go" class="ghost">跳转</button>
+    </div>
+    <div class="dir-list" id="dir-list"></div>
+    <div class="modal-foot">
+      <span id="dir-hint"></span>
+      <button id="btn-dir-pick" class="primary">选择当前目录</button>
+    </div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

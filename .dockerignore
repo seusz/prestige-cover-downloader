@@ -1,0 +1,10 @@
+data/
+downloads/
+dist/
+fpk/
+test_downloader.py
+build_fpk.py
+build_catalog.py
+docker-compose.yml
+*.log
+__pycache__/

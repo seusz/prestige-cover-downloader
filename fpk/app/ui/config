@@ -1,0 +1,1 @@
+{ ".url": { "prestigecoverdl.main": { "title": "封面专用下载器", "desc": "内置地址库，按厂牌/画幅下载，高清优先，自动去重", "icon": "images/icon_{0}.png", "type": "iframe", "protocol": "http", "port": "7788", "url": "/", "allUsers": false } } }

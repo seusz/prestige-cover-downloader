@@ -1,0 +1,19 @@
+services:
+  cover-downloader:
+    build: .
+    image: prestige-cover-downloader:1.0.0
+    container_name: prestige-cover-downloader
+    restart: unless-stopped
+    ports:
+      - "7788:7788"
+    environment:
+      - PORT=7788
+      - BIND_HOST=0.0.0.0
+      - DATA_DIR=/data
+      - DOWNLOAD_DIR=/downloads
+      # 容器内 127.0.0.1 不是宿主机！请填 NAS/宿主机局域网代理地址，
+      # 例如 http://192.168.1.10:7890；留空则直连，也可在 Web 界面里随时修改
+      - PROXY=http://192.168.1.10:7890
+    volumes:
+      - ./data:/data
+      - ./downloads:/downloads

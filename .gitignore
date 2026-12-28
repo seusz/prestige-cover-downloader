@@ -1,0 +1,17 @@
+# 运行时数据与下载内容
+data/
+downloads/
+*.log
+*.db
+*.db-shm
+*.db-wal
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# 系统文件
+.DS_Store
+Thumbs.db
