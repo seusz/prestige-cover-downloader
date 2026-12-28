@@ -90,11 +90,12 @@ async function refreshStatus() {
   $('btn-resniff').disabled = s.running;
 
   const total = s.total || 0;
-  const done = (s.done || 0) + (s.failed || 0);
+  const skipped = s.skipped || 0;
+  const done = (s.done || 0) + (s.failed || 0) + skipped;
   const pct = total ? Math.min(100, Math.round(done / total * 100)) : 0;
   $('progress-fill').style.width = pct + '%';
   $('progress-text').textContent = total
-    ? `成功 ${fmt(s.done)} / 失败 ${fmt(s.failed)} / 共 ${fmt(total)} (${pct}%)`
+    ? `成功 ${fmt(s.done)} / 失败 ${fmt(s.failed)}${skipped ? ' / 未下载 ' + fmt(skipped) : ''} / 共 ${fmt(total)} (${pct}%)`
     : '空闲 · 点击「开始下载」启动';
   $('progress-current').textContent = s.current || '';
   return s;
@@ -181,7 +182,12 @@ async function init() {
     if (!r.ok) alert(r.message);
     refreshStatus(); refreshLogs();
   };
-  $('btn-stop').onclick = async () => { await api('/api/stop'); refreshStatus(); refreshLogs(); };
+  $('btn-stop').onclick = async () => {
+    const r = await api('/api/stop', {});
+    $('stop-tip').textContent = r.ok ? '已发出停止指令' : (r.message || '当前无运行任务');
+    setTimeout(() => $('stop-tip').textContent = '', 3000);
+    refreshStatus(); refreshLogs();
+  };
   $('btn-resniff').onclick = async () => {
     await api('/api/config', getConfigForm());
     const r = await api('/api/resniff', {limit: 0, retry_download: false});

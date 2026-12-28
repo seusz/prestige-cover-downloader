@@ -26,7 +26,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (
+    FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait)
 
 BASE = "https://www.prestige-av.com"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -60,15 +61,29 @@ class RateLimiter:
         self.lock = threading.Lock()
         self.next_time = 0.0
 
-    def wait(self):
+    def wait(self, stop_event=None):
         if self.interval <= 0:
             return
         with self.lock:
             now = time.time()
             if now < self.next_time:
-                time.sleep(self.next_time - now)
-                now = time.time()
-            self.next_time = max(now, self.next_time) + self.interval
+                wait_for = self.next_time - now
+                self.next_time = self.next_time + self.interval
+            else:
+                wait_for = 0.0
+                self.next_time = now + self.interval
+        if wait_for > 0:
+            end = time.time() + wait_for
+            while True:
+                if stop_event is not None and stop_event.is_set():
+                    return
+                rem = end - time.time()
+                if rem <= 0:
+                    return
+                if stop_event is not None:
+                    stop_event.wait(min(rem, 0.5))
+                else:
+                    time.sleep(min(rem, 0.5))
 
 
 # ---------- SOCKS5 支持（标准库实现，避免额外依赖） ----------
@@ -430,7 +445,9 @@ class Downloader:
         for attempt in range(retries + 1):
             if stop_event.is_set():
                 return False, 0, "已停止"
-            limiter.wait()
+            limiter.wait(stop_event)
+            if stop_event.is_set():
+                return False, 0, "已停止"
             opener = make_opener(self.cfg["proxy"], timeout)
             req = urllib.request.Request(url, headers={
                 "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": BASE + "/",
@@ -519,10 +536,25 @@ class Downloader:
         return True, "完成"
 
     def stop(self):
-        if not self.running:
+        if not self.running and self.stats_live.get("phase") != "resniff":
             return False
         self.stop_event.set()
         self.log("收到停止指令，等待当前请求结束…")
+        return True
+
+    def _handle_future(self, fut, entry):
+        """处理一个完成的下载 future；返回是否记入数据库。"""
+        item, mode, slot, url, dest = entry
+        ok, size, err = fut.result()
+        self.stats_live["current"] = "%s [%s]" % (item["id"], mode)
+        if err == "已停止":
+            self.stats_live["skipped"] += 1
+            return False
+        if ok:
+            self.log("OK  %s %s %s (%.1f MB)" % (item["id"], mode, slot, size / 1048576))
+        else:
+            self.log("FAIL %s %s %s -> %s" % (item["id"], mode, slot, err))
+        self._record(item, mode, slot, url, dest, size, ok, err)
         return True
 
     def _run_download(self, tasks):
@@ -534,32 +566,50 @@ class Downloader:
         try:
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 futs = {}
-                for item, mode, url, slot in tasks:
-                    if self.stop_event.is_set():
+                it = iter(tasks)
+                # 滑动窗口派发：最多在途 workers*2 个请求，停止时不会大量排队
+                while not self.stop_event.is_set():
+                    while len(futs) < workers * 2:
+                        try:
+                            item, mode, url, slot = next(it)
+                        except StopIteration:
+                            break
+                        dest = os.path.join(base, safe_name(item["maker"]),
+                                            safe_name(item["code"]) + "_" + mode + ".jpg")
+                        futs[ex.submit(self._fetch, url, dest, timeout, retries,
+                                       limiter, self.stop_event)] = (item, mode, slot, url, dest)
+                    if not futs:
                         break
-                    dest = os.path.join(base, safe_name(item["maker"]),
-                                        safe_name(item["code"]) + "_" + mode + ".jpg")
-                    futs[ex.submit(self._fetch, url, dest, timeout, retries, limiter, self.stop_event)] = (
-                        item, mode, slot, url, dest)
-                for fut in as_completed(futs):
-                    item, mode, slot, url, dest = futs[fut]
-                    ok, size, err = fut.result()
-                    self.stats_live["current"] = "%s [%s]" % (item["id"], mode)
-                    if ok:
-                        self.log("OK  %s %s %s (%.1f MB)" % (item["id"], mode, slot, size / 1048576))
-                    else:
-                        self.log("FAIL %s %s %s -> %s" % (item["id"], mode, slot, err))
-                    self._record(item, mode, slot, url, dest, size, ok, err)
+                    done, _ = wait(list(futs.keys()), timeout=0.8,
+                                   return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        entry = futs.pop(fut)
+                        self._handle_future(fut, entry)
+                # 停止收尾：取消尚未开始的 future，等待已开始的请求结束
+                for fut in list(futs.keys()):
+                    fut.cancel()
+                    entry = futs.pop(fut)
+                    if fut.cancelled():
+                        self.stats_live["skipped"] += 1
+                        continue
+                    self._handle_future(fut, entry)
         finally:
             self.running = False
             self.stats_live["phase"] = "idle"
             self.stats_live["current"] = ""
             s = self.stats_live
-            self.log("任务结束: 成功 %d, 失败 %d, 总计 %d" % (s["done"], s["failed"], s["total"]))
+            stopped = s.get("skipped", 0)
+            self.log("任务结束: 成功 %d, 失败 %d%s, 总计 %d" % (
+                s["done"], s["failed"], ", 停止未下载 %d" % stopped if stopped else "",
+                s["total"]))
 
     # ---------- 失效后重新嗅探 ----------
-    def _head_ok(self, url, limiter, opener=None):
-        limiter.wait()
+    def _head_ok(self, url, limiter, opener=None, stop_event=None):
+        if stop_event is not None and stop_event.is_set():
+            return False
+        limiter.wait(stop_event)
+        if stop_event is not None and stop_event.is_set():
+            return False
         own = opener is None
         opener = opener or make_opener(self.cfg["proxy"], self.cfg["timeout"])
         try:
@@ -640,15 +690,23 @@ class Downloader:
             return False, "没有需要重新嗅探的条目"
         limiter = RateLimiter(float(self.cfg["rate"]))
         updated = []
+        self.stop_event.clear()
+        self.running = True
         self.stats_live["phase"] = "resniff"
         self.stats_live["total"] = len(targets)
         self.stats_live["done"] = 0
         self.stats_live["failed"] = 0
+        self.stats_live["skipped"] = 0
         self.log("开始重新嗅探 %d 个番号…" % len(targets))
+        stopped = False
         for i, item in enumerate(targets, 1):
+            if self.stop_event.is_set():
+                stopped = True
+                self.stats_live["skipped"] += len(targets) - i + 1
+                break
             if item["maker"] == "hash":
                 u = item["urls"].get("single")
-                if u and self._head_ok(u, limiter):
+                if u and self._head_ok(u, limiter, stop_event=self.stop_event):
                     self.db.execute("DELETE FROM downloads WHERE id=? AND status='failed'", (item["id"],))
                     self.db.commit()
                     updated.append(item)
@@ -658,7 +716,8 @@ class Downloader:
                 self.stats_live["done"] = i
                 self.stats_live["current"] = item["id"]
                 continue
-            urls = self.sniff_candidates(item["maker"], item["label"], item["num"], limiter)
+            urls = self.sniff_candidates(item["maker"], item["label"], item["num"],
+                                         limiter, stop_event=self.stop_event)
             if urls:
                 it = dict(item)
                 it["urls"] = dict(item.get("urls", {}))
@@ -676,8 +735,13 @@ class Downloader:
             for it in updated:
                 self.index[it["id"]]["urls"] = it["urls"]
         self.db.commit()
+        self.running = False
         self.stats_live["phase"] = "idle"
         self.stats_live["current"] = ""
+        if stopped:
+            self.log("重新嗅探已停止: 已处理 %d/%d，恢复 %d 个番号" % (
+                self.stats_live["done"], len(targets), len(updated)))
+            return True, "已停止，恢复 %d 个番号" % len(updated)
         self.log("重新嗅探完成: 恢复 %d/%d 个番号" % (len(updated), len(targets)))
         if retry_download and updated:
             return self.start_download()
