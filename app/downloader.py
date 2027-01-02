@@ -35,6 +35,8 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CATALOG_BUILTIN = os.path.join(APP_DIR, "catalog.json.gz")
 
+import dmm_source
+
 DEFAULT_CONFIG = {
     "proxy": "http://127.0.0.1:7890",
     "workers": 6,
@@ -43,8 +45,9 @@ DEFAULT_CONFIG = {
     "retries": 2,
     "makers": [],              # 空 = 全部厂牌
     "modes": ["full", "vertical"],  # full / vertical
+    "enable_dmm": True,        # 启用 DMM 大厂数据源（内置 40783 条番号映射）
     "allow_full_std": True,    # 整幅高清缺失 -> 标准图
-    "allow_vertical_std": True, # 竖幅高清缺失 -> pf_p 缩略图
+    "allow_vertical_std": True, # 竖幅高清缺失 -> pf_p / tenhow 兜底
     "strict_hd": False,        #  True 时不做任何降级
     "download_dir": "downloads",
     "exclude_downloaded": True,
@@ -180,6 +183,11 @@ def is_image_bytes(head):
     return head[:2] == b"\xff\xd8" or head[:8] == b"\x89PNG\r\n\x1a\n" or head[:4] == b"RIFF"
 
 
+def referer_for(url):
+    """按目标站点动态选择 Referer；未知站点仍用蚊香社主页。"""
+    return dmm_source.referer_for(url) or BASE + "/"
+
+
 def safe_name(s):
     return re.sub(r"[^A-Za-z0-9._-]", "_", s)
 
@@ -256,6 +264,11 @@ class Downloader:
     def _load_catalog(self):
         with gzip.open(CATALOG_BUILTIN, "rt", encoding="utf-8") as f:
             data = json.load(f)
+        if self.cfg.get("enable_dmm", True):
+            dmm_map = dmm_source.load_map()
+            if dmm_map:
+                data["items"].extend(dmm_source.build_items(dmm_map))
+                data["makers"] = sorted(set(it["maker"] for it in data["items"]))
         if os.path.exists(self.override_path):
             try:
                 with gzip.open(self.override_path, "rt", encoding="utf-8") as f:
@@ -358,10 +371,14 @@ class Downloader:
         if self.running and "download_dir" in patch:
             raise ValueError("下载进行中不能切换下载目录，请先停止任务")
         old_dir = self.cfg.get("_download_dir_abs")
+        old_dmm = self.cfg.get("enable_dmm", True)
         allowed = [k for k in DEFAULT_CONFIG if not k.startswith("_")]
         for k, v in patch.items():
             if k in allowed:
                 self.cfg[k] = v
+        if self.cfg.get("enable_dmm", True) != old_dmm:
+            self.catalog = self._load_catalog()
+            self.index = {it["id"]: it for it in self.catalog["items"]}
         self._resolve_download_dir()
         changed = self.cfg["_download_dir_abs"] != old_dir
         if changed and hasattr(self, "db"):
@@ -394,6 +411,13 @@ class Downloader:
         """返回 (url, slot)。优先高清，缺失时按配置降级标准图。"""
         urls = item.get("urls", {})
         strict = self.cfg.get("strict_hd", False)
+        if item.get("source") == "dmm":
+            # DMM 条目运行时候选枚举：若已有重嗅探缓存则直接用缓存，否则标记 dynamic
+            pair = [("full_hd", "full_std"), ("vertical_hd", "vertical_std")][0 if mode == "full" else 1]
+            for s in pair:
+                if s in urls:
+                    return urls[s], s
+            return "dynamic", "dmm_" + mode
         if "single" in urls and mode == "full":
             return urls["single"], "single"
         if mode == "full":
@@ -419,6 +443,8 @@ class Downloader:
             "SELECT id, mode FROM downloads WHERE status='done'").fetchall())
         tasks = []
         for item in self.catalog["items"]:
+            if item.get("source") == "dmm" and not self.cfg.get("enable_dmm", True):
+                continue
             if maker_set and item["maker"] not in maker_set:
                 continue
             if id_set and item["id"] not in id_set:
@@ -450,7 +476,7 @@ class Downloader:
                 return False, 0, "已停止"
             opener = make_opener(self.cfg["proxy"], timeout)
             req = urllib.request.Request(url, headers={
-                "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": BASE + "/",
+                "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": referer_for(url),
             })
             tmp = dest + ".part"
             try:
@@ -500,6 +526,74 @@ class Downloader:
             pass
         return False, 0, err
 
+    def _fetch_bytes(self, url, referer, timeout, retries, limiter, stop_event, head_only=False):
+        """拉取单张图片字节，供 DMM 多候选探测与下载复用；返回 (bytes, err)。"""
+        last = "下载失败"
+        for attempt in range(retries + 1):
+            if stop_event.is_set():
+                return None, "已停止"
+            limiter.wait(stop_event)
+            if stop_event.is_set():
+                return None, "已停止"
+            opener = make_opener(self.cfg["proxy"], timeout)
+            headers = {"User-Agent": UA, "Accept": "image/*,*/*;q=0.8",
+                       "Referer": referer or referer_for(url)}
+            if head_only:
+                headers["Range"] = "bytes=0-65535"
+            try:
+                with opener.open(urllib.request.Request(url, headers=headers),
+                                 timeout=timeout) as r:
+                    final = r.geturl() or ""
+                    if "noimage" in final.lower():
+                        return None, "占位图"
+                    ct = (r.headers.get("Content-Type") or "").lower()
+                    if r.status != 200 and r.status != 206:
+                        return None, "HTTP %d" % r.status
+                    if ct and "text/html" in ct:
+                        return None, "返回 HTML（地域/防盗链）"
+                    b = r.read(65536) if head_only else r.read()
+                    if not is_image_bytes(b[:16]):
+                        return None, "非有效图片"
+                    return b, None
+            except urllib.error.HTTPError as e:
+                err = "HTTP %d" % e.code
+                if e.code in (403, 404, 410):
+                    return None, err
+                last = err
+            except Exception as e:
+                last = "%s: %s" % (type(e).__name__, str(e)[:80])
+            finally:
+                try:
+                    opener.close()
+                except Exception:
+                    pass
+            if attempt < retries and not stop_event.is_set():
+                time.sleep(0.6 * (attempt + 1))
+        return None, last
+
+    def _save_bytes(self, dest, data):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = dest + ".part"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dest)
+
+    def _fetch_task(self, item, mode, url, slot, dest, timeout, retries, limiter, stop_event):
+        """统一任务入口；DMM 数据源走多候选动态解析，返回 (ok, size, err, used_url, used_slot)。"""
+        if item.get("source") == "dmm" and url == "dynamic":
+            fb = lambda u, ref: self._fetch_bytes(u, ref, timeout, retries, limiter, stop_event)
+            sink = {}
+            ok, size, err, used_url, used_slot = dmm_source.fetch_cover(
+                item, mode, self.cfg, fb, stop_check=stop_event.is_set, sink=sink)
+            if ok:
+                try:
+                    self._save_bytes(dest, sink["data"])
+                except OSError as e:
+                    return False, 0, "写入失败: %s" % e, used_url, used_slot
+            return ok, size, err, used_url, used_slot
+        ok, size, err = self._fetch(url, dest, timeout, retries, limiter, stop_event)
+        return ok, size, err, url, slot
+
     def _record(self, item, mode, slot, url, path, size, ok, error=""):
         with self._lock:
             self.db.execute(
@@ -545,16 +639,17 @@ class Downloader:
     def _handle_future(self, fut, entry):
         """处理一个完成的下载 future；返回是否记入数据库。"""
         item, mode, slot, url, dest = entry
-        ok, size, err = fut.result()
+        ok, size, err, used_url, used_slot = fut.result()
         self.stats_live["current"] = "%s [%s]" % (item["id"], mode)
         if err == "已停止":
             self.stats_live["skipped"] += 1
             return False
+        slot = used_slot or (slot.replace("dmm_", "") if slot.startswith("dmm_") else slot)
         if ok:
             self.log("OK  %s %s %s (%.1f MB)" % (item["id"], mode, slot, size / 1048576))
         else:
             self.log("FAIL %s %s %s -> %s" % (item["id"], mode, slot, err))
-        self._record(item, mode, slot, url, dest, size, ok, err)
+        self._record(item, mode, slot, used_url or url, dest, size, ok, err)
         return True
 
     def _run_download(self, tasks):
@@ -576,8 +671,9 @@ class Downloader:
                             break
                         dest = os.path.join(base, safe_name(item["maker"]),
                                             safe_name(item["code"]) + "_" + mode + ".jpg")
-                        futs[ex.submit(self._fetch, url, dest, timeout, retries,
-                                       limiter, self.stop_event)] = (item, mode, slot, url, dest)
+                        futs[ex.submit(self._fetch_task, item, mode, url, slot, dest,
+                                       timeout, retries, limiter, self.stop_event)] = (
+                                           item, mode, slot, url, dest)
                     if not futs:
                         break
                     done, _ = wait(list(futs.keys()), timeout=0.8,
@@ -614,7 +710,7 @@ class Downloader:
         opener = opener or make_opener(self.cfg["proxy"], self.cfg["timeout"])
         try:
             req = urllib.request.Request(url, method="HEAD", headers={
-                "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": BASE + "/"})
+                "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": referer_for(url)})
             with opener.open(req, timeout=float(self.cfg["timeout"])) as r:
                 ct = (r.headers.get("Content-Type") or "").lower()
                 cl = int(r.headers.get("Content-Length") or 0)
@@ -655,9 +751,11 @@ class Downloader:
                 if stop_event and stop_event.is_set():
                     break
                 for u in urls:
-                    limiter.wait()
+                    limiter.wait(stop_event)
+                    if stop_event and stop_event.is_set():
+                        break
                     req = urllib.request.Request(u, method="HEAD", headers={
-                        "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": BASE + "/"})
+                        "User-Agent": UA, "Accept": "image/*,*/*;q=0.8", "Referer": referer_for(u)})
                     try:
                         with opener.open(req, timeout=float(self.cfg["timeout"])) as r:
                             ct = (r.headers.get("Content-Type") or "").lower()
@@ -713,6 +811,24 @@ class Downloader:
                     self.log("哈希媒体复核通过 %s" % item["id"])
                 else:
                     self.log("哈希媒体仍失效 %s" % item["id"])
+                self.stats_live["done"] = i
+                self.stats_live["current"] = item["id"]
+                continue
+            if item.get("source") == "dmm":
+                probe = lambda u, ref: self._fetch_bytes(
+                    u, ref, float(self.cfg["timeout"]), 0, limiter, self.stop_event, head_only=True)
+                urls = dmm_source.sniff(item, self.cfg, probe,
+                                        stop_check=self.stop_event.is_set)
+                if urls:
+                    it = dict(item)
+                    it["urls"] = dict(item.get("urls", {}))
+                    it["urls"].update(urls)
+                    updated.append(it)
+                    self.db.execute("DELETE FROM downloads WHERE id=? AND status='failed'", (item["id"],))
+                    self.db.commit()
+                    self.log("嗅探命中 %s: %s" % (item["id"], ",".join(sorted(urls))))
+                else:
+                    self.log("嗅探无结果 %s" % item["id"])
                 self.stats_live["done"] = i
                 self.stats_live["current"] = item["id"]
                 continue
@@ -781,6 +897,7 @@ def cli():
     ap.add_argument("--workers", type=int, default=None)
     ap.add_argument("--rate", type=float, default=None)
     ap.add_argument("--strict-hd", action="store_true")
+    ap.add_argument("--no-dmm", action="store_true", help="禁用 DMM 大厂数据源")
     ap.add_argument("--resniff", action="store_true", help="重新嗅探失效地址")
     ap.add_argument("--preview", action="store_true", help="仅预览待下载数量")
     ap.add_argument("--status", action="store_true")
@@ -791,6 +908,8 @@ def cli():
             patch[k] = getattr(args, k)
     if args.strict_hd:
         patch["strict_hd"] = True
+    if args.no_dmm:
+        patch["enable_dmm"] = False
     d = Downloader(args.data_dir, patch)
     if args.status:
         print(json.dumps({k: v for k, v in d.status().items() if k != "config"},

@@ -12,7 +12,7 @@
     <span class="logo">CD</span>
     <div>
       <h1>封面专用下载器</h1>
-      <p>内置已嗅探地址库 · 高清优先 · 自动去重 · 失效重嗅探</p>
+      <p>内置蚊香社 + DMM 大厂地址库 · 高清优先 · 自动去重 · 失效重嗅探</p>
     </div>
   </div>
   <div class="top-stats">
@@ -34,7 +34,7 @@
         <button data-mode="vertical">竖幅</button>
         <button data-mode="both" class="active">整幅 + 竖幅</button>
       </div>
-      <p class="hint">整幅：高清 pb → 标准 pb_e；竖幅：高清 pf → 备用 pf_p</p>
+      <p class="hint">蚊香社：整幅 pb → pb_e，竖幅 pf → pf_p；DMM：2K pl → 800px pl，官方竖版 ps → tenhow 镜像</p>
     </div>
 
     <div class="field-group">
@@ -44,15 +44,17 @@
           <button id="mk-all">全选</button>
           <button id="mk-none">清空</button>
           <button id="mk-prestige">仅蚊香社</button>
+          <button id="mk-dmm">仅 DMM 大厂</button>
         </div>
       </div>
       <div class="chips" id="maker-chips"></div>
     </div>
 
     <div class="field-group">
-      <label>降级策略</label>
-      <label class="check"><input type="checkbox" id="allow_full_std" checked> 整幅高清缺失时下载标准图 (pb_e)</label>
-      <label class="check"><input type="checkbox" id="allow_vertical_std" checked> 竖幅高清缺失时下载备用图 (pf_p)</label>
+      <label>数据源与降级策略</label>
+      <label class="check"><input type="checkbox" id="enable_dmm" checked> 启用 DMM 大厂数据源（内置 40,783 番号）</label>
+      <label class="check"><input type="checkbox" id="allow_full_std" checked> 整幅高清缺失时下载标准图 (pb_e / DMM 800px)</label>
+      <label class="check"><input type="checkbox" id="allow_vertical_std" checked> 竖幅高清缺失时下载备用图 (pf_p / tenhow 镜像)</label>
       <label class="check"><input type="checkbox" id="strict_hd"> 严格仅高清（不降级，推荐收藏原图时开启）</label>
     </div>
 

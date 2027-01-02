@@ -15,7 +15,10 @@ const api = async (path, body) => {
 function fmt(n) { return (n || 0).toLocaleString('zh-CN'); }
 
 function makerLabel(m) {
-  return m === 'prestige' ? 'prestige (蚊香社)' : m === 'hash' ? 'hash (哈希媒体)' : m;
+  if (m === 'prestige') return 'prestige (蚊香社)';
+  if (m === 'dmm') return 'dmm (DMM 大厂)';
+  if (m === 'hash') return 'hash (哈希媒体)';
+  return m;
 }
 
 function renderMakers() {
@@ -46,6 +49,7 @@ function getConfigForm() {
     timeout: Number($('timeout').value) || 20,
     retries: Number($('retries').value) || 0,
     download_dir: $('download_dir').value.trim(),
+    enable_dmm: $('enable_dmm').checked,
     allow_full_std: $('allow_full_std').checked,
     allow_vertical_std: $('allow_vertical_std').checked,
     strict_hd: $('strict_hd').checked,
@@ -61,10 +65,14 @@ function applyConfig(c) {
   $('timeout').value = c.timeout;
   $('retries').value = c.retries;
   $('download_dir').value = c.download_dir || '';
+  $('enable_dmm').checked = c.enable_dmm !== false;
   $('allow_full_std').checked = !!c.allow_full_std;
   $('allow_vertical_std').checked = !!c.allow_vertical_std;
   $('strict_hd').checked = !!c.strict_hd;
-  selected = new Set((c.makers && c.makers.length) ? c.makers : makers);
+  // 首次启动默认只选蚊香社等内置地址库，避免误触发 8 万项 DMM 全量下载
+  selected = new Set((c.makers && c.makers.length)
+    ? c.makers.filter(m => makers.includes(m))
+    : makers.filter(m => m !== 'dmm'));
   if (c.modes && c.modes.length === 1) currentMode = c.modes[0];
   else currentMode = 'both';
   document.querySelectorAll('#mode-group button').forEach(b =>
@@ -149,6 +157,10 @@ async function init() {
   $('mk-all').onclick = () => { selected = new Set(makers); renderMakers(); refreshPreview(); };
   $('mk-none').onclick = () => { selected = new Set(); renderMakers(); refreshPreview(); };
   $('mk-prestige').onclick = () => { selected = new Set(['prestige']); renderMakers(); refreshPreview(); };
+  $('mk-dmm').onclick = () => {
+    if (!$('enable_dmm').checked) { $('enable_dmm').checked = true; }
+    selected = new Set(['dmm']); renderMakers(); refreshPreview();
+  };
   $('btn-preview').onclick = refreshPreview;
   $('btn-refresh-failed').onclick = refreshFailed;
 
@@ -158,7 +170,10 @@ async function init() {
     $('download_dir').value = r.config.download_dir;
     $('save-tip').textContent = '已保存 → ' + r.download_dir_abs;
     setTimeout(() => $('save-tip').textContent = '', 4000);
-    refreshStatus(); refreshPreview();
+    const s = await refreshStatus();
+    makers = s.makers;
+    applyConfig(s.config);
+    refreshPreview();
   };
 
   $('btn-browse').onclick = () => openDirBrowser($('download_dir').value.trim());

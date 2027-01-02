@@ -1,7 +1,7 @@
 services:
   cover-downloader:
     build: .
-    image: prestige-cover-downloader:1.0.1
+    image: prestige-cover-downloader:1.0.2
     container_name: prestige-cover-downloader
     restart: unless-stopped
     ports:
